@@ -2,12 +2,16 @@ import os
 import threading
 from datetime import datetime
 
-from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5 import QtCore, QtWidgets
 from PyQt5.QtCore import Qt
 
 from scanner_add_page import load_scanners, save_scanners, normalize_scanner
 from scanner_manage_page import run_scanner, _load_ignored_targets
 from main import find_main_window, _pick_file
+
+
+# 扫描器页面只保留平台扫描器；文件夹 EXE / 模拟器 ROM 已移至「批量添加」页。
+_VISIBLE_TYPES = ("steam", "epic")
 
 
 def _cc(widget, card_type, title, message, on_result=None, yes_text=None, no_text=None, default_yes=False):
@@ -107,6 +111,13 @@ class ScannerPage(QtWidgets.QWidget):
         top.addStretch()
         root.addLayout(top)
 
+        hint = QtWidgets.QLabel(self.tr(
+            "扫描器页仅用于 Steam / Epic 平台扫描；文件夹 EXE 与模拟器 ROM 请使用「批量添加」页。"
+        ))
+        hint.setStyleSheet("color:#888;")
+        hint.setWordWrap(True)
+        root.addWidget(hint)
+
         # 主区域：左列表 + 右详情
         main = QtWidgets.QHBoxLayout()
         main.setSpacing(10)
@@ -120,11 +131,7 @@ class ScannerPage(QtWidgets.QWidget):
         self.list_widget.itemActivated.connect(self._on_list_item_activated)
         main.addWidget(self.list_widget)
 
-        # 右详情面板：用 QStackedWidget 在「编辑表单」与「模板选择」两页间切换
-        self.right_stack = QtWidgets.QStackedWidget()
-        main.addWidget(self.right_stack, 1)
-
-        # ---------- 页 0：编辑表单 ----------
+        # 右详情面板
         edit_page = QtWidgets.QWidget()
         right_box = QtWidgets.QVBoxLayout(edit_page)
         right_box.setContentsMargins(8, 8, 8, 8)
@@ -143,8 +150,6 @@ class ScannerPage(QtWidgets.QWidget):
         self.type_combo = QtWidgets.QComboBox()
         self.type_combo.addItem(self.tr("Steam 库"), "steam")
         self.type_combo.addItem(self.tr("Epic 清单"), "epic")
-        self.type_combo.addItem(self.tr("模拟器游戏文件"), "rom")
-        self.type_combo.addItem(self.tr("文件夹exe扫描"), "custom")
         self.type_combo.currentIndexChanged.connect(self._on_type_changed)
         form.addRow(self.tr("类型："), self.type_combo)
 
@@ -161,44 +166,6 @@ class ScannerPage(QtWidgets.QWidget):
         self.enabled_chk = QtWidgets.QCheckBox(self.tr("启用"))
         self.enabled_chk.setChecked(True)
         form.addRow("", self.enabled_chk)
-
-        self.recursive_chk = QtWidgets.QCheckBox(self.tr("递归扫描子文件夹"))
-        self.recursive_chk.setChecked(True)
-        form.addRow("", self.recursive_chk)
-
-        self.hidden_chk = QtWidgets.QCheckBox(self.tr("包含隐藏文件"))
-        self.hidden_chk.setChecked(False)
-        form.addRow("", self.hidden_chk)
-
-        emu_row_widget = QtWidgets.QWidget()
-        emu_row = QtWidgets.QHBoxLayout(emu_row_widget)
-        emu_row.setContentsMargins(0, 0, 0, 0)
-        emu_row.setSpacing(6)
-        self.emulator_input = QtWidgets.QLineEdit()
-        self.emulator_input.setPlaceholderText(self.tr("仅限 ROM 类型：模拟器可执行文件路径"))
-        emu_row.addWidget(self.emulator_input, 1)
-        self._emu_browse_btn = QtWidgets.QPushButton(self.tr("浏览"))
-        self._emu_browse_btn.clicked.connect(self._browse_emulator)
-        emu_row.addWidget(self._emu_browse_btn)
-        form.addRow(self.tr("模拟器："), emu_row_widget)
-        self._emu_row_widget = emu_row_widget
-
-        args_row_widget = QtWidgets.QWidget()
-        args_row = QtWidgets.QHBoxLayout(args_row_widget)
-        args_row.setContentsMargins(0, 0, 0, 0)
-        args_row.setSpacing(6)
-        self.args_input = QtWidgets.QLineEdit("{rom}")
-        self.args_input.setPlaceholderText(self.tr("参数模板，使用 {rom} 占位符"))
-        args_row.addWidget(self.args_input, 1)
-        self._args_tpl_btn = QtWidgets.QPushButton(self.tr("模板"))
-        self._args_tpl_btn.clicked.connect(self._show_args_template)
-        args_row.addWidget(self._args_tpl_btn)
-        form.addRow(self.tr("参数："), args_row_widget)
-        self._args_row_widget = args_row_widget
-
-        self.rom_ext_input = QtWidgets.QLineEdit(".zip,.7z,.iso,.cue,.chd")
-        self.rom_ext_input.setPlaceholderText(self.tr("ROM 扩展名，逗号分隔"))
-        form.addRow(self.tr("ROM 扩展名："), self.rom_ext_input)
 
         right_box.addLayout(form)
 
@@ -228,10 +195,7 @@ class ScannerPage(QtWidgets.QWidget):
         right_box.addWidget(self.log_text)
 
         right_box.addStretch()
-        self.right_stack.addWidget(edit_page)
-
-        # ---------- 页 1：模板选择 ----------
-        self._build_template_page()
+        main.addWidget(edit_page, 1)
 
         root.addLayout(main, 1)
 
@@ -250,7 +214,8 @@ class ScannerPage(QtWidgets.QWidget):
             prev_id = self.list_widget.currentItem().data(Qt.UserRole)
 
         self.list_widget.clear()
-        scanners = load_scanners()
+        scanners = [s for s in load_scanners()
+                    if str(s.get("type", "")).lower() in _VISIBLE_TYPES]
         restore_row = 0
         for idx, s in enumerate(scanners):
             name = s.get("name", "") or self.tr("(未命名)")
@@ -310,15 +275,10 @@ class ScannerPage(QtWidgets.QWidget):
         try:
             self._current_id = scanner.get("id")
             self.name_input.setText(scanner.get("name", ""))
-            idx = self.type_combo.findData(scanner.get("type", "custom"))
-            self.type_combo.setCurrentIndex(idx if idx >= 0 else 3)
+            idx = self.type_combo.findData(scanner.get("type", "steam"))
+            self.type_combo.setCurrentIndex(idx if idx >= 0 else 0)
             self.source_input.setText(scanner.get("source", ""))
             self.enabled_chk.setChecked(bool(scanner.get("enabled", True)))
-            self.recursive_chk.setChecked(bool(scanner.get("recursive", True)))
-            self.hidden_chk.setChecked(bool(scanner.get("include_hidden", False)))
-            self.emulator_input.setText(scanner.get("emulator_path", ""))
-            self.args_input.setText(scanner.get("emulator_args", "{rom}") or "{rom}")
-            self.rom_ext_input.setText(scanner.get("rom_extensions", ""))
             self._last_auto_name = ""
         finally:
             self._loading_form = False
@@ -331,11 +291,6 @@ class ScannerPage(QtWidgets.QWidget):
             self.type_combo.setCurrentIndex(0)
             self.source_input.clear()
             self.enabled_chk.setChecked(True)
-            self.recursive_chk.setChecked(True)
-            self.hidden_chk.setChecked(False)
-            self.emulator_input.clear()
-            self.args_input.setText("{rom}")
-            self.rom_ext_input.setText(".zip,.7z,.iso,.cue,.chd")
             # 新建态默认填入 Steam 库作为名称，与默认类型保持一致
             default_name = self.tr("Steam 库")
             self.name_input.setText(default_name)
@@ -360,23 +315,16 @@ class ScannerPage(QtWidgets.QWidget):
     def _auto_fill_name(self):
         scanner_type = self.type_combo.currentData()
         source = self.source_input.text().strip()
-        name = ""
         if scanner_type == "steam":
             name = self.tr("Steam 库")
-            if source:
-                base = os.path.basename(source.rstrip("\\/"))
-                if base:
-                    name = self.tr("Steam 库 (%1)").replace('%1', base)
         elif scanner_type == "epic":
             name = self.tr("Epic 清单")
-            if source:
-                base = os.path.basename(source.rstrip("\\/"))
-                if base:
-                    name = self.tr("Epic 清单 (%1)").replace('%1', base)
-        elif scanner_type == "rom":
-            name = os.path.basename(source.rstrip("\\/")) if source else self.tr("xx模拟器配置")
         else:
-            name = os.path.basename(source.rstrip("\\/")) if source else self.tr("自定义文件夹")
+            return
+        if source:
+            base = os.path.basename(source.rstrip("\\/"))
+            if base:
+                name = self.tr("%1 (%2)").replace('%1', name).replace('%2', base)
 
         current = self.name_input.text().strip()
         if name and (not current or current == self._last_auto_name):
@@ -385,43 +333,12 @@ class ScannerPage(QtWidgets.QWidget):
 
     def _update_type_fields(self):
         scanner_type = self.type_combo.currentData()
-        rom_mode = scanner_type == "rom"
-        custom_mode = scanner_type == "custom"
-
-        # ROM/自定义：显示递归+隐藏选项；Steam/Epic：隐藏
-        show_recursive = rom_mode or custom_mode
-        self._set_form_row_visible(self.recursive_chk, show_recursive)
-        self._set_form_row_visible(self.hidden_chk, show_recursive)
-
-        # 仅 ROM：显示模拟器/参数/ROM 扩展名（整行容器同步显隐）
-        self._set_form_row_visible(self._emu_row_widget, rom_mode)
-        self._set_form_row_visible(self._args_row_widget, rom_mode)
-        self._set_form_row_visible(self.rom_ext_input, rom_mode)
-
-        self.emulator_input.setEnabled(rom_mode)
-        self.args_input.setEnabled(rom_mode)
-        self.rom_ext_input.setEnabled(rom_mode)
-        self.recursive_chk.setEnabled(show_recursive)
-        self.hidden_chk.setEnabled(show_recursive)
-
         if scanner_type == "steam":
             self.source_input.setPlaceholderText(self.tr("可选的 Steam 根路径（留空则自动检测）"))
         elif scanner_type == "epic":
             self.source_input.setPlaceholderText(self.tr("可选的 Epic 清单目录（留空则自动检测）"))
-        elif scanner_type == "rom":
-            self.source_input.setPlaceholderText(self.tr("ROM 目录"))
         else:
-            self.source_input.setPlaceholderText(self.tr("要扫描的文件夹，查找 .exe/.lnk/.url"))
-
-        if scanner_type in ("steam", "epic") and not self.source_input.text().strip():
-            self.recursive_chk.setChecked(False)
-
-    def _set_form_row_visible(self, field, visible):
-        """隐藏/显示 QFormLayout 中某 field 及其关联 label。"""
-        field.setVisible(visible)
-        label = self.form.labelForField(field)
-        if label is not None:
-            label.setVisible(visible)
+            self.source_input.setPlaceholderText(self.tr("留空则自动检测"))
 
     def _browse_source(self):
         def _on_picked(directory):
@@ -431,92 +348,6 @@ class ScannerPage(QtWidgets.QWidget):
         _pick_file(self, mode='directory',
                    title=self.tr("选择扫描器源文件夹"),
                    on_result=_on_picked)
-
-    def _browse_emulator(self):
-        def _on_picked(file_path):
-            if file_path:
-                self.emulator_input.setText(os.path.normpath(file_path))
-
-        _pick_file(self, mode='file',
-                   file_types=['.exe'],
-                   title=self.tr("选择模拟器可执行文件"),
-                   on_result=_on_picked)
-
-    # 常见模拟器参数模板：名称、参数模板、ROM 扩展名
-    EMULATOR_TEMPLATES = [
-        ("RetroArch",  '-L cores\\core.dll "{rom}"', ".zip,.7z,.iso,.cue,.chd"),
-        ("PCSX2",      '"{rom}"',                     ".iso,.bin,.cue,.chd,.gz"),
-        ("Dolphin",    '--exec "{rom}"',              ".iso,.wbfs,.gcm,.ciso,.elf,.dol"),
-        ("RPCS3",      '"{rom}"',                     ".pkg,.iso"),
-        ("PPSSPP",     '"{rom}"',                     ".iso,.cso,.pbp,.elf"),
-        ("Citra",      '"{rom}"',                     ".3ds,.cia,.cci,.3dsx"),
-        ("MAME",       '"{rom}"',                     ".zip,.7z"),
-        ("mednafen",   '"{rom}"',                     ".cue,.iso,.chd,.pce,.ngc"),
-        ("Yuzu",       '"{rom}"',                     ".nsp,.xci,.nsz"),
-        ("Ryujinx",    '"{rom}"',                     ".nsp,.xci"),
-    ]
-
-    def _build_template_page(self):
-        """构建模板选择页（right_stack 的第 1 页）。"""
-        page = QtWidgets.QWidget()
-        layout = QtWidgets.QVBoxLayout(page)
-        layout.setContentsMargins(8, 8, 8, 8)
-        layout.setSpacing(8)
-
-        title = QtWidgets.QLabel(self.tr("选择模拟器参数模板"))
-        font = title.font()
-        font.setBold(True)
-        font.setPointSize(font.pointSize() + 1)
-        title.setFont(font)
-        layout.addWidget(title)
-
-        hint = QtWidgets.QLabel(self.tr("选择模拟器以套用对应参数模板和 ROM 扩展名："))
-        hint.setStyleSheet("color:#666;")
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
-
-        self._tpl_table = QtWidgets.QTableWidget(len(self.EMULATOR_TEMPLATES), 3)
-        self._tpl_table.setHorizontalHeaderLabels([self.tr("模拟器"), self.tr("参数"), self.tr("ROM 扩展名")])
-        self._tpl_table.horizontalHeader().setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeToContents)
-        self._tpl_table.horizontalHeader().setSectionResizeMode(1, QtWidgets.QHeaderView.Stretch)
-        self._tpl_table.horizontalHeader().setSectionResizeMode(2, QtWidgets.QHeaderView.ResizeToContents)
-        self._tpl_table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
-        self._tpl_table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
-        self._tpl_table.doubleClicked.connect(self._apply_template)
-        for row, (name, args, exts) in enumerate(self.EMULATOR_TEMPLATES):
-            self._tpl_table.setItem(row, 0, QtWidgets.QTableWidgetItem(name))
-            self._tpl_table.setItem(row, 1, QtWidgets.QTableWidgetItem(args))
-            self._tpl_table.setItem(row, 2, QtWidgets.QTableWidgetItem(exts))
-        layout.addWidget(self._tpl_table)
-
-        btn_row = QtWidgets.QHBoxLayout()
-        apply_btn = QtWidgets.QPushButton(self.tr("套用"))
-        apply_btn.setStyleSheet(_BLUE_BTN)
-        apply_btn.clicked.connect(self._apply_template)
-        back_btn = QtWidgets.QPushButton(self.tr("返回"))
-        back_btn.setStyleSheet(_BLUE_BTN)
-        back_btn.clicked.connect(lambda: self.right_stack.setCurrentIndex(0))
-        btn_row.addStretch()
-        btn_row.addWidget(apply_btn)
-        btn_row.addWidget(back_btn)
-        layout.addLayout(btn_row)
-
-        self.right_stack.addWidget(page)
-
-    def _show_args_template(self):
-        """切到模板选择页。"""
-        self.right_stack.setCurrentIndex(1)
-        self._tpl_table.setFocus()
-
-    def _apply_template(self):
-        """套用选中的模板，填入参数和 ROM 扩展名，返回编辑页。"""
-        row = self._tpl_table.currentRow()
-        if 0 <= row < len(self.EMULATOR_TEMPLATES):
-            name, args, exts = self.EMULATOR_TEMPLATES[row]
-            self.args_input.setText(args)
-            self.rom_ext_input.setText(exts)
-            self.status_label.setText(self.tr("已套用模板： %1").replace('%1', name))
-        self.right_stack.setCurrentIndex(0)
 
     # ----------------------------------------------------------- 按钮动作
     def _on_new(self):
@@ -537,25 +368,17 @@ class ScannerPage(QtWidgets.QWidget):
         scanner_type = self.type_combo.currentData()
         name = self.name_input.text().strip()
         source = self.source_input.text().strip()
-        emulator_path = self.emulator_input.text().strip()
 
+        if scanner_type not in _VISIBLE_TYPES:
+            raise ValueError(self.tr("扫描器类型无效。"))
         if not name:
             raise ValueError(self.tr("扫描器名称是必需的。"))
-        if scanner_type in ("rom", "custom") and not source:
-            raise ValueError(self.tr("ROM/自定义扫描器需要源文件夹。"))
-        if scanner_type == "rom" and not emulator_path:
-            raise ValueError(self.tr("xx模拟器配置需要模拟器路径。"))
 
         data = {
             "name": name,
             "type": scanner_type,
             "source": source,
             "enabled": self.enabled_chk.isChecked(),
-            "recursive": self.recursive_chk.isChecked(),
-            "include_hidden": self.hidden_chk.isChecked(),
-            "emulator_path": emulator_path,
-            "emulator_args": self.args_input.text().strip() or "{rom}",
-            "rom_extensions": self.rom_ext_input.text().strip(),
         }
         if self._current_id is not None:
             data["id"] = self._current_id
@@ -633,7 +456,9 @@ class ScannerPage(QtWidgets.QWidget):
         self._start_scan([target])
 
     def _on_run_all(self):
-        scanners = [s for s in load_scanners() if s.get("enabled", True)]
+        scanners = [s for s in load_scanners()
+                    if s.get("enabled", True)
+                    and str(s.get("type", "")).lower() in _VISIBLE_TYPES]
         if not scanners:
             self.status_label.setText(self.tr("没有已启用的扫描器可运行。"))
             return

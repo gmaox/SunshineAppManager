@@ -333,6 +333,94 @@ def save_config():
         print(f"保存配置文件时出错: {e}")
 
 
+def build_theme_stylesheets(theme, gamepad_active=False):
+    """生成主题样式表，供主窗口与独立窗口（如 CLI 封面选择器）共用。
+
+    Args:
+        theme: 主题名称（深色 / 经典 / 其他视为浅色）
+        gamepad_active: 是否已通过手柄操作激活焦点高亮
+    Returns:
+        dict: {'app': 全局样式表, 'sidebar': 侧栏样式表}
+    """
+    # 焦点高亮样式：仅在用户操作过手柄后才显示，避免启动时有突兀的高亮
+    focus_styles = ""
+    sidebar_focus = ""
+    if gamepad_active:
+        focus_styles = (
+            " QPushButton:focus { background-color: #66ccff; color: #003344; border: 2px solid #ffffff; }"
+            " QPushButton:checked:focus { background-color: #66ccff; color: #003344; border: 2px solid #ffffff; }"
+            " QLineEdit:focus { border: 2px solid #66ccff; }"
+            " QComboBox:focus { border: 2px solid #66ccff; }"
+            " QTextEdit:focus { border: 2px solid #66ccff; }"
+            " QPlainTextEdit:focus { border: 2px solid #66ccff; }"
+            " QCheckBox:focus { border: 2px solid #66ccff; }"
+            " QListWidget::item:focus { background-color: #2E7D9B; color: #ffffff; }"
+        )
+        sidebar_focus = (
+            " QPushButton:focus { border: 2px solid #66ccff; }"
+            " QPushButton:checked:focus { background: #66ccff; color: #003344; border: 2px solid #ffffff; }"
+        )
+
+    if theme == "深色":
+        stylesheet = (
+            "QWidget { background-color: #2b2b2b; color: #ffffff; } "
+            "QWidget:focus { outline: none; } "
+            "QPushButton { background-color: #2E7D9B; color: white; border: 2px solid transparent; padding: 2px 6px; border-radius: 5px; } "
+            "QPushButton:hover { background-color: #245A71; } "
+            "QPushButton:pressed { background-color: #1C4455; } "
+            "QPushButton:checked { background-color: #245A71; } "
+            "QPushButton:disabled { background-color: #888888; color: #cccccc; } "
+            "QLineEdit { background-color: #404040; color: #ffffff; border: 1px solid #555555; padding: 5px; } "
+            "QComboBox { background-color: #404040; color: #ffffff; border: 1px solid #555555; padding: 5px; } "
+            "QComboBox QAbstractItemView { background-color: #404040; color: #ffffff; selection-background-color: #2E7D9B; } "
+            "QTextEdit { background-color: #404040; color: #ffffff; border: 1px solid #555555; } "
+            "QPlainTextEdit { background-color: #404040; color: #ffffff; border: 1px solid #555555; } "
+            "QLabel { color: #ffffff; } "
+            "QFrame { background-color: #333333; border: none; } "
+            "QScrollArea { background-color: #2b2b2b; border: none; } "
+            "QCheckBox { color: #ffffff; } "
+            "QCheckBox::indicator { width:44px; height:24px; border-radius:12px; } "
+            "QCheckBox::indicator:unchecked { background: #505050; border: 1px solid #666666; } "
+            "QCheckBox::indicator:checked { background: #2E7D9B; border: 1px solid #225962; } "
+            "QTableWidget { background-color: #404040; color: #ffffff; gridline-color: #555555; } "
+            "QTableWidget::item { background-color: #404040; color: #ffffff; } "
+            "QTableWidget::item:selected { background-color: #2E7D9B; color: #ffffff; } "
+            "QHeaderView::section { background-color: #505050; color: #ffffff; border: 1px solid #555555; padding: 4px; } "
+            "QListWidget { background-color: #404040; color: #ffffff; } "
+            "QListWidget::item { background-color: #404040; color: #ffffff; } "
+            "QListWidget::item:selected { background-color: #2E7D9B; color: #ffffff; } "
+            "QScrollBar:vertical { background: #2b2b2b; width: 12px; border-radius: 6px; } "
+            "QScrollBar::handle:vertical { background: #505050; border-radius: 6px; min-height: 20px; } "
+            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; } "
+            "QScrollBar:horizontal { background: #2b2b2b; height: 12px; border-radius: 6px; } "
+            "QScrollBar::handle:horizontal { background: #505050; border-radius: 6px; min-width: 20px; } "
+            "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }"
+            + focus_styles
+        )
+        sidebar_stylesheet = (
+            "QWidget { background-color: #333333; } QPushButton { border: none; background: #404040; color: #ffffff; } "
+            "QPushButton:checked { background: #2E7D9B; font-weight: 600; }" + sidebar_focus
+        )
+    elif theme == "经典":
+        # 暂时默认为浅色
+        stylesheet = ("QWidget:focus { outline: none; }" + focus_styles)
+        sidebar_stylesheet = sidebar_focus
+    else:  # 浅色
+        stylesheet = (
+            "QWidget:focus { outline: none; } "
+            "QCheckBox::indicator { width:44px; height:24px; border-radius:12px; } "
+            "QCheckBox::indicator:unchecked { background: #e6e6e6; border: 1px solid #d0d0d0; } "
+            "QCheckBox::indicator:checked { background: #2E7D9B; border: 1px solid #225962; }"
+            + focus_styles
+        )
+        sidebar_stylesheet = (
+            "QWidget { background-color: #f0f0f0; } QPushButton { border: none; background: #f5f5f5; } "
+            "QPushButton:checked { background: #e8e8e8; font-weight: 600; }" + sidebar_focus
+        )
+
+    return {"app": stylesheet, "sidebar": sidebar_stylesheet}
+
+
 # ---------- 仅在实际保存 cover 与 apps.json 时以管理员权限运行的逻辑 ----------
 def _run_as_admin_and_wait(exe_path, args):
     """使用 UAC 以管理员身份启动 exe_path，并等待其结束。成功返回 True，用户取消或失败返回 False。"""
@@ -1643,7 +1731,7 @@ def generate_covers_for_entries(pending_entries, output_folder, progress_callbac
     cancel_event: threading.Event instance; if set, generation should stop as soon as possible.
     cancel_sgdb_event: threading.Event instance; if set, SGDB phase is skipped but icon fallback continues.
     """
-    from concurrent.futures import ThreadPoolExecutor, as_completed
+    from concurrent.futures import ThreadPoolExecutor, FIRST_COMPLETED, wait as _wait_futures
 
     image_target_paths = []
     need_choose_cover_names = []
@@ -1795,35 +1883,53 @@ def generate_covers_for_entries(pending_entries, output_folder, progress_callbac
             )
             return entry, cover_bytes, sgdb_game_name
 
-        with ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="sgdb") as executor:
-            future_map = {executor.submit(_fetch_sgdb_cover, entry): entry for entry in sgdb_candidates}
-            for future in as_completed(future_map):
+        executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="sgdb")
+        future_map = {executor.submit(_fetch_sgdb_cover, entry): entry for entry in sgdb_candidates}
+        phase_stopped = False
+        try:
+            pending_futures = set(future_map.keys())
+            while pending_futures:
+                # 每 0.2s 醒一次检查取消标志，避免 as_completed 阻塞到在途请求超时才响应
+                done_futures, pending_futures = _wait_futures(
+                    pending_futures, timeout=0.2, return_when=FIRST_COMPLETED
+                )
                 if _check_cancel():
+                    phase_stopped = True
                     break
                 # SGDB 阶段被取消：停止等待剩余结果，跳到图标兜底
                 if cancel_sgdb_event and cancel_sgdb_event.is_set():
                     _emit("sgdb_cancelled", message="SGDB phase cancelled, switching to icon fallback")
+                    phase_stopped = True
                     break
-                entry = future_map[future]
-                app_name = entry["app_name"]
-                try:
-                    _, sgdb_cover_bytes, sgdb_game_name = future.result()
-                    if sgdb_cover_bytes:
-                        entry["cover_bytes"] = sgdb_cover_bytes
-                        # 根据 apply_sgdb_name 配置决定是否用 SGDB 游戏名称覆盖本地名称
-                        if apply_sgdb_name and sgdb_game_name:
-                            entry["app_name"] = sgdb_game_name
-                        _mark_done(entry, "sgdb", True)
-                        print(f"已从 SGDB 自动匹配封面: {app_name}")
-                        _emit("item_done", app_name=app_name, message="SGDB cover downloaded")
-                    else:
-                        _emit("sgdb_miss", app_name=app_name, message="No SGDB match, fallback to icon")
-                except requests.RequestException as e:
-                    print(f"SGDB 请求失败 {app_name}: {e}")
-                    _emit("sgdb_error", app_name=app_name, message=f"SGDB request failed: {e}")
-                except Exception as e:
-                    print(f"SGDB 匹配失败 {app_name}: {e}")
-                    _emit("sgdb_error", app_name=app_name, message=f"SGDB matching failed: {e}")
+                for future in done_futures:
+                    entry = future_map[future]
+                    app_name = entry["app_name"]
+                    try:
+                        _, sgdb_cover_bytes, sgdb_game_name = future.result()
+                        if sgdb_cover_bytes:
+                            entry["cover_bytes"] = sgdb_cover_bytes
+                            # 根据 apply_sgdb_name 配置决定是否用 SGDB 游戏名称覆盖本地名称
+                            if apply_sgdb_name and sgdb_game_name:
+                                entry["app_name"] = sgdb_game_name
+                            _mark_done(entry, "sgdb", True)
+                            print(f"已从 SGDB 自动匹配封面: {app_name}")
+                            _emit("item_done", app_name=app_name, message="SGDB cover downloaded")
+                        else:
+                            _emit("sgdb_miss", app_name=app_name, message="No SGDB match, fallback to icon")
+                    except requests.RequestException as e:
+                        print(f"SGDB 请求失败 {app_name}: {e}")
+                        _emit("sgdb_error", app_name=app_name, message=f"SGDB request failed: {e}")
+                    except Exception as e:
+                        print(f"SGDB 匹配失败 {app_name}: {e}")
+                        _emit("sgdb_error", app_name=app_name, message=f"SGDB matching failed: {e}")
+        finally:
+            if phase_stopped:
+                # 未开始的任务直接取消；在途请求不再等待，立刻进入图标兜底
+                for future in future_map:
+                    future.cancel()
+                executor.shutdown(wait=False)
+            else:
+                executor.shutdown(wait=True)
 
     # 兜底：剩余未命中的条目使用图标生成封面（保持串行，避免图标临时文件冲突）
     for entry in pending_entries:

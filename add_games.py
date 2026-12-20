@@ -250,7 +250,9 @@ class AddGameWindow(QWidget):
         right_layout.addLayout(title_layout)
         
         # 说明文本
-        right_desc1 = QLabel(self.tr("扫描器能便捷的添加游戏至添加列表（工作文件夹）。请在「扫描器」页配置扫描器。"))
+        right_desc1 = QLabel(self.tr(
+            "Steam / Epic 游戏请在「扫描器」页配置并运行；文件夹 EXE 或模拟器 ROM 游戏请使用「批量添加」页。"
+        ))
         right_desc1.setFont(QFont("Segoe UI", 10))
         right_desc1.setWordWrap(True)
         right_layout.addWidget(right_desc1)
@@ -322,8 +324,10 @@ class AddGameWindow(QWidget):
             self._auto_run_scanners()
 
     def _auto_run_scanners(self):
-        """后台运行所有已启用的扫描器（dry-run），只发现不写入，结果填入列表。"""
-        scanners = [s for s in load_scanners() if s.get("enabled", True)]
+        """后台运行所有已启用的平台扫描器（dry-run），只发现不写入，结果填入列表。"""
+        scanners = [s for s in load_scanners()
+                    if s.get("enabled", True)
+                    and str(s.get("type", "")).lower() in ("steam", "epic")]
         if not scanners:
             self.scan_result_list.clear()
             self._set_scan_button_state("empty")
@@ -744,8 +748,8 @@ class AddGameWindow(QWidget):
         # 当前聚焦项的完整路径（供文件夹按钮使用）
         current_focused_path = [""]
 
-        folder_btn = QPushButton("📂")
-        folder_btn.setFixedSize(32, 32)
+        folder_btn = QPushButton("手动选择添加📂")
+        folder_btn.setFixedSize(132, 32)
         folder_btn.setFocusPolicy(Qt.StrongFocus)
         folder_btn.setStyleSheet(
             "QPushButton {"

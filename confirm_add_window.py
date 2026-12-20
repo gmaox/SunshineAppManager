@@ -8,6 +8,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from basic_def import generate_covers_for_entries, config, save_config, restart_sunshine_after_add, load_config
 from sgdb_cover_window import choose_cover_with_sgdb_qt
 from main import find_main_window, _pick_file
+from touch_scroll import enable_touch_scroll
 
 
 def _cc(widget, card_type, title, message, on_result=None, yes_text=None, no_text=None, default_yes=False):
@@ -307,7 +308,7 @@ class ConfirmAddWindow(QtWidgets.QWidget):
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         # 启用触摸滚动支持
-        QtWidgets.QScroller.grabGesture(self.scroll.viewport(), QtWidgets.QScroller.TouchGesture)
+        enable_touch_scroll(self.scroll)
 
         self.container = QtWidgets.QWidget()
         self.grid = QtWidgets.QGridLayout(self.container)

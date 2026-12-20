@@ -143,6 +143,125 @@ if __name__ == "__main__" and ("--choosecover" in sys.argv or "--delete" in sys.
 
     sys.exit(0 if ok else 1)
 
+# CLI 模式：无界面把单个软件（exe/lnk）直接添加为游戏
+# 封面只用 exe 图标生成，不查 SGDB、不询问、不弹任何确认窗口
+if __name__ == "__main__" and "--add-exe" in sys.argv:
+    import basic_def as bd
+    from io import BytesIO
+
+    def _cli_fail(message, code=1):
+        print(message)
+        sys.exit(code)
+
+    def _parse_add_exe_args(argv):
+        exe = name = ""
+        i = 0
+        while i < len(argv):
+            if argv[i] == "--add-exe" and i + 1 < len(argv):
+                exe, i = argv[i + 1], i + 2
+            elif argv[i] == "--name" and i + 1 < len(argv):
+                name, i = argv[i + 1], i + 2
+            else:
+                i += 1
+        return exe, name
+
+    def _entry_target_paths(entry):
+        """收集条目 cmd/detached 中指向的程序路径。"""
+        paths = []
+        for key in ("cmd", "detached"):
+            value = entry.get(key)
+            values = value if isinstance(value, (list, tuple)) else [value]
+            for item in values:
+                if isinstance(item, str) and item.strip():
+                    paths.append(item.strip().strip('"'))
+        return paths
+
+    def _shortcut_target(path):
+        try:
+            return bd.get_target_path_from_lnk(path)
+        except Exception:
+            return ""
+
+    try:
+        exe_arg, name_arg = _parse_add_exe_args(sys.argv[1:])
+        if not exe_arg:
+            _cli_fail("缺少 --add-exe 的参数（软件路径）")
+
+        exe_path = os.path.abspath(exe_arg.strip().strip('"'))
+        if exe_path.lower().endswith(".lnk"):
+            exe_path = os.path.abspath(_shortcut_target(exe_path) or exe_path)
+        if not os.path.isfile(exe_path):
+            _cli_fail(f"文件不存在: {exe_path}")
+
+        bd.load_config()
+        work_folder = bd.folder_selected or os.path.realpath(
+            os.path.join(os.path.dirname(sys.executable), "appfolder")
+        ).replace("\\", "/")
+        os.makedirs(work_folder, exist_ok=True)
+
+        apps_json_path = bd.get_sunshine_apps_json_path()
+        apps_json = bd.load_apps_json(apps_json_path)
+        norm_exe = os.path.normcase(exe_path)
+
+        # 已存在指向同一 exe 的条目时直接成功返回，避免重复添加
+        for entry in apps_json.get("apps", []):
+            for item in _entry_target_paths(entry):
+                target = _shortcut_target(item) if item.lower().endswith((".lnk", ".url")) else item
+                if target and os.path.normcase(os.path.abspath(target)) == norm_exe:
+                    print(f"游戏已存在，跳过: {entry.get('name')}")
+                    sys.exit(0)
+
+        # 优先复用工作目录中已指向该 exe 的快捷方式，没有则新建
+        lnk_path = ""
+        for filename in os.listdir(work_folder):
+            if not filename.lower().endswith(".lnk"):
+                continue
+            full_path = os.path.join(work_folder, filename)
+            target = _shortcut_target(full_path)
+            if target and os.path.normcase(os.path.abspath(target)) == norm_exe:
+                lnk_path = full_path
+                break
+        if not lnk_path:
+            created = bd.add_files_to_work_folder_as_shortcuts([exe_path]).get("created") or []
+            if not created:
+                _cli_fail(f"创建快捷方式失败: {exe_path}")
+            lnk_path = created[0]
+
+        display_name = (name_arg or "").strip() or os.path.splitext(os.path.basename(lnk_path))[0]
+        image_index = bd.find_unused_index(apps_json, [])
+
+        # 封面：直接用 exe 图标生成（不查 SGDB、不等待用户选择）
+        cover_buffer = BytesIO()
+        bd.create_image_with_icon(exe_path, cover_buffer, image_index)
+        cover_bytes = cover_buffer.getvalue()
+        if not cover_bytes:
+            print("警告: 未能从 exe 提取图标生成封面，该游戏将没有封面")
+
+        app_entry = bd.generate_app_entry(lnk_path, image_index)
+        app_entry["name"] = display_name
+        if cover_bytes:
+            app_entry["cover_bytes"] = cover_bytes
+        apps_json.setdefault("apps", []).append(app_entry)
+
+        if getattr(bd, "pseudo_sorting_enabled", False):
+            import re
+            for idx, entry in enumerate(apps_json["apps"]):
+                base_name = re.sub(r"^\d{2} ", "", str(entry.get("name") or ""))
+                entry["name"] = "%02d %s" % (idx, base_name)
+
+        api_applied = bd.save_apps_json(apps_json, apps_json_path)
+        if not api_applied and getattr(bd, "restart_sunshine_after_add", False) and bd.is_sunshine_installed():
+            bd.restart_service()
+
+        print(f"已添加为游戏: {display_name}")
+        sys.exit(0)
+    except SystemExit:
+        raise
+    except Exception as exc:
+        import traceback
+        traceback.print_exc()
+        _cli_fail(f"添加为游戏失败: {exc}")
+
 from PyQt5.QtGui import QFont, QColor, QTextCursor, QTextCharFormat, QKeyEvent
 from PyQt5.QtCore import Qt, QTimer, pyqtSignal, QObject, QPropertyAnimation, QEasingCurve, QRect, QParallelAnimationGroup, QTranslator, QLocale, QEvent
 from PyQt5 import QtCore
@@ -155,6 +274,7 @@ from PyQt5.QtWidgets import (
     QTableWidget, QAbstractItemView, QScrollArea, QFrame, QLineEdit
 )
 from basic_def import initialize, load_config, _process_confirm_add_entries, ConfirmCard
+from touch_scroll import install_application_touch_scrolling, enable_touch_scrolling_for_tree
 
 
 def find_main_window(widget):
@@ -240,6 +360,12 @@ try:
     from scanner_page import ScannerPage
 except Exception:
     ScannerPage = None
+
+# 嵌入批量添加界面
+try:
+    from batch_add_page import BatchAddPage
+except Exception:
+    BatchAddPage = None
 
 
 # 日志信号发射器
@@ -583,6 +709,9 @@ class LogTab(QWidget):
         self.close_anim_group.start()
 
 class MainWindow(QMainWindow):
+    # 隐藏"导入进度"栏目的按钮 ID（不对应任何页面索引，避免与 tab 索引冲突）
+    PENDING_IMPORT_TAB_ID = 1000
+
     def __init__(self):
         super().__init__()
         import basic_def
@@ -596,14 +725,14 @@ class MainWindow(QMainWindow):
         self.translator = QTranslator()
         self._apply_language(basic_def.language)
 
-        self.setWindowTitle("Sunshine App Manager v1.5")
+        self.setWindowTitle("Sunshine App Manager v1.6")
         # 手柄激活标志：未操作手柄前不显示焦点高亮
         self._gamepad_active = False
-        self.resize(1080, 480)
+        self.resize(1080, 800)
 
         tab_names = [
             self.tr('添加游戏'), self.tr('浏览游戏'), self.tr('日志'), self.tr('设置'),
-            self.tr('忽略列表'), self.tr('扫描器')
+            self.tr('忽略列表'), self.tr('扫描器'), self.tr('批量添加')
         ]
 
         # 设置全局字体为微软雅黑
@@ -651,7 +780,21 @@ class MainWindow(QMainWindow):
         self._file_picker_callback = None  # 文件选择完成回调
         self._file_picker_cancel_callback = None  # 文件选择取消回调
         self._modal_confirm_cards = []  # 显示中的确认卡片栈（支持嵌套）
-        
+
+        # 侧栏按钮高度：新增「批量添加」后按钮变多，适当压缩以适配默认窗口高度
+        tab_btn_height = 60 if len(tab_names) > 6 else 70
+
+        # 隐藏栏目：仅在"确认添加/导入进度"页面显示时出现，防止切页后找不到导入进度
+        pending_btn = QPushButton(self.tr('导入进度'))
+        pending_btn.setCheckable(True)
+        pending_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        pending_btn.setFixedHeight(tab_btn_height)
+        pending_btn.setFont(QFont("Segoe UI", 14))
+        pending_btn.setVisible(False)
+        sidebar_layout.addWidget(pending_btn)
+        button_group.addButton(pending_btn, self.PENDING_IMPORT_TAB_ID)
+        self.pending_import_btn = pending_btn
+
         for i, name in enumerate(tab_names):
             # 页面
             page = QWidget()
@@ -692,6 +835,11 @@ class MainWindow(QMainWindow):
                 scanner_widget = ScannerPage()
                 scanner_widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
                 v.addWidget(scanner_widget)
+            elif i == 6 and BatchAddPage is not None:
+                # 批量添加标签页（按游戏库子文件夹批量扫描 EXE / ROM）
+                batch_widget = BatchAddPage()
+                batch_widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+                v.addWidget(batch_widget)
             else:
                 # 其他标签页 - 显示占位符
                 label = QLabel(self.tr("这是标签页%1的内容").replace('%1', str(i+1)))
@@ -708,7 +856,7 @@ class MainWindow(QMainWindow):
             btn = QPushButton(name)
             btn.setCheckable(True)
             btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            btn.setFixedHeight(70)
+            btn.setFixedHeight(tab_btn_height)
             btn.setFont(QFont("Segoe UI", 14))
             sidebar_layout.addWidget(btn)
             button_group.addButton(btn, i)
@@ -722,6 +870,12 @@ class MainWindow(QMainWindow):
 
         # 按钮切换处理
         def on_button_clicked(id_):
+            if id_ == self.PENDING_IMPORT_TAB_ID:
+                # 回到确认添加页面（仍存在时），保留导入进度
+                if (self.confirm_add_page_index is not None
+                        and self.stacked.widget(self.confirm_add_page_index) is not None):
+                    self.stacked.setCurrentIndex(self.confirm_add_page_index)
+                return
             self.stacked.setCurrentIndex(id_)
             # 同步手柄导航使用的侧栏索引（鼠标/键盘点击时也要更新）
             try:
@@ -735,6 +889,10 @@ class MainWindow(QMainWindow):
         main_layout.addWidget(self.stacked)
 
         self.setCentralWidget(main_widget)
+
+        # 全局启用触摸滚动：覆盖列表、日志、设置以及后续动态弹窗中的所有滚动区域
+        install_application_touch_scrolling()
+        enable_touch_scrolling_for_tree(self)
 
         # 应用初始主题
         self.apply_theme(basic_def.theme)
@@ -1271,6 +1429,11 @@ class MainWindow(QMainWindow):
         idx = self.stacked.currentIndex()
         if (self.confirm_add_page_index is not None
                 and idx == self.confirm_add_page_index):
+            # 确认添加页面优先落到可见的"导入进度"栏目
+            pending_btn = getattr(self, 'pending_import_btn', None)
+            if pending_btn is not None and pending_btn.isVisible():
+                pending_btn.setFocus()
+                return
             idx = 0
         if (self._sgdb_cover_page_index is not None
                 and idx == self._sgdb_cover_page_index):
@@ -1364,6 +1527,28 @@ class MainWindow(QMainWindow):
         super().resizeEvent(event)
         self._center_all_confirm_cards()
 
+    def _set_pending_import_tab_visible(self, visible):
+        """同步"导入进度"栏目的显隐：确认添加页面存在时显示，结束后隐藏。"""
+        btn = getattr(self, 'pending_import_btn', None)
+        if btn is None:
+            return
+        if visible:
+            btn.setVisible(True)
+            btn.setChecked(True)
+            return
+
+        btn.setChecked(False)
+        btn.setVisible(False)
+        # 恢复侧栏当前页面对应的按钮选中态
+        cur = self.stacked.currentIndex()
+        tab_btn = None
+        if 0 <= cur < self.sidebar_count:
+            tab_btn = self.button_group.button(cur)
+        if tab_btn is None:
+            tab_btn = self.button_group.button(0)
+        if tab_btn is not None:
+            tab_btn.setChecked(True)
+
     def show_confirm_add_window(self, pending_entries, apps_json, apps_json_path, output_folder,
                                 pseudo_sorting_enabled=False, close_after_completion=True):
         """显示确认添加窗口"""
@@ -1401,7 +1586,9 @@ class MainWindow(QMainWindow):
         
         # 显示该页面
         self.stacked.setCurrentIndex(self.confirm_add_page_index)
-    
+        # 同步显示"导入进度"栏目，方便用户切页后返回
+        self._set_pending_import_tab_visible(True)
+
     def _on_confirm_add_confirmed(self, selected_entries):
         """确认添加时的处理"""
         if self.confirm_add_window is None:
@@ -1416,6 +1603,7 @@ class MainWindow(QMainWindow):
             _process_confirm_add_entries(selected_entries, apps_json, apps_json_path)
             # 处理完成后返回到上一个页面
             self.stacked.setCurrentIndex(0)
+            self._set_pending_import_tab_visible(False)
         except Exception as e:
             self.confirm_card('critical', self.tr("错误"),
                               self.tr("处理确认添加时出错: %1").replace('%1', str(e)))
@@ -1424,6 +1612,7 @@ class MainWindow(QMainWindow):
         """取消添加时的处理"""
         # 返回到上一个页面（如添加游戏页面）
         self.stacked.setCurrentIndex(0)
+        self._set_pending_import_tab_visible(False)
 
     def show_sgdb_cover_picker(self, app_name, exe_path, on_result, on_cancel=None):
         """在主窗口 stacked 中内嵌显示 SGDB 封面选择器。
@@ -1576,81 +1765,12 @@ class MainWindow(QMainWindow):
 
     def apply_theme(self, theme):
         """应用主题"""
-        # 焦点高亮样式：仅在用户操作过手柄后才显示，避免启动时有突兀的高亮
-        focus_styles = ""
-        if getattr(self, '_gamepad_active', False):
-            focus_styles = (
-                " QPushButton:focus { background-color: #66ccff; color: #003344; border: 2px solid #ffffff; }"
-                " QPushButton:checked:focus { background-color: #66ccff; color: #003344; border: 2px solid #ffffff; }"
-                " QLineEdit:focus { border: 2px solid #66ccff; }"
-                " QComboBox:focus { border: 2px solid #66ccff; }"
-                " QTextEdit:focus { border: 2px solid #66ccff; }"
-                " QPlainTextEdit:focus { border: 2px solid #66ccff; }"
-                " QCheckBox:focus { border: 2px solid #66ccff; }"
-                " QListWidget::item:focus { background-color: #2E7D9B; color: #ffffff; }"
-            )
-            sidebar_focus = (
-                " QPushButton:focus { border: 2px solid #66ccff; }"
-                " QPushButton:checked:focus { background: #66ccff; color: #003344; border: 2px solid #ffffff; }"
-            )
-        else:
-            sidebar_focus = ""
-
-        if theme == "深色":
-            stylesheet = (
-                "QWidget { background-color: #2b2b2b; color: #ffffff; } "
-                "QWidget:focus { outline: none; } "
-                "QPushButton { background-color: #2E7D9B; color: white; border: 2px solid transparent; padding: 2px 6px; border-radius: 5px; } "
-                "QPushButton:hover { background-color: #245A71; } "
-                "QPushButton:pressed { background-color: #1C4455; } "
-                "QPushButton:checked { background-color: #245A71; } "
-                "QPushButton:disabled { background-color: #888888; color: #cccccc; } "
-                "QLineEdit { background-color: #404040; color: #ffffff; border: 1px solid #555555; padding: 5px; } "
-                "QComboBox { background-color: #404040; color: #ffffff; border: 1px solid #555555; padding: 5px; } "
-                "QComboBox QAbstractItemView { background-color: #404040; color: #ffffff; selection-background-color: #2E7D9B; } "
-                "QTextEdit { background-color: #404040; color: #ffffff; border: 1px solid #555555; } "
-                "QPlainTextEdit { background-color: #404040; color: #ffffff; border: 1px solid #555555; } "
-                "QLabel { color: #ffffff; } "
-                "QFrame { background-color: #333333; border: none; } "
-                "QScrollArea { background-color: #2b2b2b; border: none; } "
-                "QCheckBox { color: #ffffff; } "
-                "QCheckBox::indicator { width:44px; height:24px; border-radius:12px; } "
-                "QCheckBox::indicator:unchecked { background: #505050; border: 1px solid #666666; } "
-                "QCheckBox::indicator:checked { background: #2E7D9B; border: 1px solid #225962; } "
-                "QTableWidget { background-color: #404040; color: #ffffff; gridline-color: #555555; } "
-                "QTableWidget::item { background-color: #404040; color: #ffffff; } "
-                "QTableWidget::item:selected { background-color: #2E7D9B; color: #ffffff; } "
-                "QHeaderView::section { background-color: #505050; color: #ffffff; border: 1px solid #555555; padding: 4px; } "
-                "QListWidget { background-color: #404040; color: #ffffff; } "
-                "QListWidget::item { background-color: #404040; color: #ffffff; } "
-                "QListWidget::item:selected { background-color: #2E7D9B; color: #ffffff; } "
-                "QScrollBar:vertical { background: #2b2b2b; width: 12px; border-radius: 6px; } "
-                "QScrollBar::handle:vertical { background: #505050; border-radius: 6px; min-height: 20px; } "
-                "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; } "
-                "QScrollBar:horizontal { background: #2b2b2b; height: 12px; border-radius: 6px; } "
-                "QScrollBar::handle:horizontal { background: #505050; border-radius: 6px; min-width: 20px; } "
-                "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }"
-                + focus_styles
-            )
-            # 更新侧边栏样式
-            self.sidebar.setStyleSheet("QWidget { background-color: #333333; } QPushButton { border: none; background: #404040; color: #ffffff; } QPushButton:checked { background: #2E7D9B; font-weight: 600; }" + sidebar_focus)
-        elif theme == "经典":
-            # 暂时默认为浅色
-            stylesheet = ("QWidget:focus { outline: none; }" + focus_styles)
-            self.sidebar.setStyleSheet("" + sidebar_focus)
-        else:  # 浅色
-            stylesheet = (
-                "QWidget:focus { outline: none; } "
-                "QCheckBox::indicator { width:44px; height:24px; border-radius:12px; } "
-                "QCheckBox::indicator:unchecked { background: #e6e6e6; border: 1px solid #d0d0d0; } "
-                "QCheckBox::indicator:checked { background: #2E7D9B; border: 1px solid #225962; }"
-                + focus_styles
-            )
-            self.sidebar.setStyleSheet("QWidget { background-color: #f0f0f0; } QPushButton { border: none; background: #f5f5f5; } QPushButton:checked { background: #e8e8e8; font-weight: 600; }" + sidebar_focus)
-        
+        import basic_def
+        styles = basic_def.build_theme_stylesheets(theme, getattr(self, '_gamepad_active', False))
+        self.sidebar.setStyleSheet(styles["sidebar"])
         app = QApplication.instance()
         if app:
-            app.setStyleSheet(stylesheet)
+            app.setStyleSheet(styles["app"])
 
     def _apply_language(self, lang_code):
         """应用翻译：加载对应的 .qm 文件"""

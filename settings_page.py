@@ -1,7 +1,7 @@
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QCheckBox,
     QComboBox, QLineEdit, QFileDialog, QFrame, QSpacerItem, QSizePolicy,
-    QScrollArea, QScroller
+    QScrollArea
 )
 from PyQt5.QtGui import QFont
 from PyQt5.QtCore import Qt
@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 import basic_def
+from touch_scroll import enable_touch_scroll
 
 
 class SettingsPage(QWidget):
@@ -32,7 +33,7 @@ class SettingsPage(QWidget):
         scroll_area.setWidgetResizable(True)
         scroll_area.setStyleSheet("QScrollArea { border: none; }")
         # 启用触摸滚动支持
-        QScroller.grabGesture(scroll_area.viewport(), QScroller.TouchGesture)
+        enable_touch_scroll(scroll_area)
         
         # 创建内容容器
         content_widget = QWidget()
