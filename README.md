@@ -56,9 +56,21 @@ END
 效果如下：
 ![屏幕截图 2025-01-11 004411](https://github.com/user-attachments/assets/d36d32de-b27f-4536-9e73-0547b5129462)
 
+<hr>
 
-<p>代码位于dev分支，使用需遵循GPLv3
+# 开发环境构建
 
+1.[下载python3.8.5-64bit](https://www.python.org/ftp/python/3.8.5/python-3.8.5-amd64.exe) 并安装（勾选PATH）
+
+2.在终端输入如下指令安装依赖：
+
+ ` pip install PyQt5 Pillow pywin32 psutil icoextract colorthief requests-i https://pypi.tuna.tsinghua.edu.cn/simple ` 
+
+3.下载dev分支中的.py文件运行即可
+
+代码位于dev分支，使用需遵循GPLv3
+
+<hr>
 <p>相关开源项目
 <p>-将playnite游戏导入到sunshine：https://github.com/MichaelMKenny/SunshineAppExport
 <p>-致谢Python-steamgriddb：https://github.com/ZebcoWeb/python-steamgriddb/tree/main
